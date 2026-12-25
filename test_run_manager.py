@@ -1,0 +1,57 @@
+"""Video choice and queue order, with YouTube and Instagram stubbed out. Run: python test_run_manager.py"""
+import configparser
+import os
+import tempfile
+
+d = tempfile.mkdtemp()
+os.environ.update(DB_PATH=f"{d}/t.db", LOG_PATH=f"{d}/t.log", SETTINGS_PATH=f"{d}/none.ini")
+for k in ("LONG_TIME_ACCESS_TOKEN", "USER_TOKEN"):
+    os.environ.pop(k, None)
+import run_manager as r  # noqa: E402
+
+
+def vid(i, views, age=100, seconds=600):
+    return {"video_id": i, "title": i, "views": views, "seconds": seconds, "age_days": age}
+
+
+rm = r.ReelsManager(configparser.ConfigParser())
+found, heat = [], set()
+rm.extractor.search_videos = lambda q, limit, sort_by: found[:limit]
+rm.extractor.has_heatmap = lambda v: v in heat
+
+found[:] = [vid("dull", 900), vid("hit", 9_000_000), vid("good", 1_000_000), vid("short", 10**9, seconds=20),
+            vid("long", 10**9, seconds=99999), vid("live", 10**9, seconds=0)]
+assert rm.find_new_video("q")["video_id"] == "hit"
+heat.add("good")
+assert rm.find_new_video("q")["video_id"] == "good"  # replay data beats raw popularity
+rm.extractor.has_heatmap = lambda v: 1 / 0
+assert rm.find_new_video("q")["video_id"] == "hit"  # check blocked: still picks the best
+rm.x("INSERT INTO videos (video_id) VALUES ('hit'), ('good')")
+assert rm.find_new_video("q")["video_id"] == "dull"  # popular ones used up: fall back, don't go idle
+found.clear()
+assert rm.find_new_video("q") is None
+
+acc_id = rm.save_account(None, {"name": "t", "ig_business_id": "1", "access_token": "x", "queries": "q"})
+posted, sources = [], iter("ABC")
+
+
+def fake_process(acc, video_id, title="", force=False):
+    for _ in range(3):
+        rm.x("INSERT INTO clips (video_id, account_id, reel_path, published) VALUES (?,?,'x',0)", (video_id, acc["id"]))
+    return [1]
+
+
+def fake_publish(acc, clip):
+    posted.append(clip["video_id"])
+    rm.x("UPDATE clips SET published=1, published_at=? WHERE id=?", (f"{len(posted):03}", clip["id"]))
+    return True
+
+
+rm.find_new_video = lambda q: next(({"video_id": s, "title": s} for s in sources), None)
+rm.process_video, rm.publish_clip = fake_process, fake_publish
+for _ in range(10):
+    rm.run_account(acc_id)
+assert len(posted) == 9 and sorted(posted) == list("AAABBBCCC"), posted
+assert posted[0] != posted[1] and posted[1] != posted[2], posted  # alternates while there is a choice
+assert rm.get_account(acc_id)["last_outcome"] == "idle"
+print("run_manager self-check OK", "".join(posted))

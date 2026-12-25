@@ -6,8 +6,8 @@ Finds YouTube videos, cuts their most-replayed moments into vertical reels, and 
 
 Each **account** (Accounts page) has its own Instagram token, cron schedule, YouTube search queries, caption and edit style. On every scheduled run an account:
 
-1. publishes the oldest reel in its queue, or, if the queue is empty,
-2. searches its queries for a video no account has used yet, downloads it, renders reels with its edit style, queues them, and publishes the first one.
+1. tops up its queue when fewer than two source videos are left in it: compares search results no account has used yet, takes the one with the most views per day (preferring videos with "most replayed" data), downloads it and renders reels with its edit style,
+2. publishes one queued reel, alternating between source videos.
 
 One reel per run, so the cron sets the posting rate (`0 9,13,19 * * *` = 3 per day).
 
@@ -15,9 +15,10 @@ One reel per run, so the cron sets the posting rate (`0 9,13,19 * * *` = 3 per d
 
 - **single**: every highlight becomes its own reel; **montage**: highlights are joined with transitions (`fade`, `slideleft`, `zoomin`, …) into one reel
 - **blur** (video over a blurred fill), **crop** (fill the frame) or **fit** (black bars), output 1080×1920 @ 30fps
-- zoom, speed, saturation/contrast, edge trim (hides watermarks), fades, title text overlay (`{title}`), per-account logo
+- starts on a camera cut, slow push-in, zoom punch on the loudest moment, animated opening hook and closing text (each can be switched off)
+- zoom, speed, saturation/contrast, edge trim (hides watermarks), fade-out, per-account logo
 
-Highlights come from YouTube's "most replayed" heatmap (via yt-dlp), and evenly spaced picks fill in when a video has no or few peaks.
+Highlights come from YouTube's "most replayed" heatmap (via yt-dlp), ignoring the spike every video has at 0:00. Evenly spaced picks fill in when a video has no or few peaks. The strongest moment is posted first.
 
 ### Dashboard
 
@@ -42,5 +43,7 @@ Pushing to `main` deploys via ZimaPaaS (`platform.yaml`, compose strategy). On f
 ## Checks
 
 ```bash
-python src/ClipBuilder.py   # window picking + real single/montage renders (needs ffmpeg)
+python src/ClipBuilder.py                # window picking + real single/montage renders (needs ffmpeg)
+python src/YoutubeExtractorHandler.py   # search result parsing and scoring
+python test_run_manager.py              # video choice, source mixing (no network)
 ```

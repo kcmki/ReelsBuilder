@@ -3,7 +3,7 @@
 {% block title %}{{ a.name or 'New account' }}{% endblock %}
 {% block content %}
 
-{% set basic = ['mode', 'layout', 'clips_count', 'clip_length', 'text', 'logo_position'] %}
+{% set basic = ['mode', 'layout', 'clips_count', 'clip_length', 'hook', 'text', 'logo_position'] %}
 {% macro field(f) %}
   {% set val = a.edit.get(f.key, f.default) if a.edit else f.default %}
   <div class="form-group">
@@ -129,17 +129,17 @@
     <div class="form-section-title">3 · Look &amp; edit</div>
     <div class="form-label">Start from a preset</div>
     <div class="presets" role="group" aria-label="Edit style presets">
-      <button type="button" class="preset" data-preset='{"mode":"single","layout":"blur","clips_count":5,"clip_length":20,"transition":"fade","zoom":1.0,"speed":1.0,"saturation":1.15,"contrast":1.05,"text":"","fade":true}'>Classic highlights<small>One 20s reel per moment, blurred fill</small></button>
-      <button type="button" class="preset" data-preset='{"mode":"montage","layout":"crop","clips_count":6,"clip_length":4,"transition":"slideleft","transition_duration":0.3,"zoom":1.0,"speed":1.0,"saturation":1.25,"contrast":1.1,"text":"{title}","text_position":"top","fade":true}'>Punchy montage<small>6 fast 4s cuts, full-frame, title on top</small></button>
-      <button type="button" class="preset" data-preset='{"mode":"montage","layout":"blur","clips_count":5,"clip_length":6,"transition":"fadeblack","transition_duration":0.6,"zoom":1.15,"speed":1.0,"saturation":1.05,"contrast":1.12,"text":"","fade":true}'>Cinematic montage<small>Slower cuts, dip-to-black transitions</small></button>
-      <button type="button" class="preset" data-preset='{"mode":"single","layout":"crop","clips_count":5,"clip_length":15,"transition":"fade","zoom":1.0,"speed":1.0,"saturation":1.15,"contrast":1.05,"text":"{title}","text_position":"bottom","fade":true}'>Full-frame clips<small>15s reels cropped to fill, caption at the bottom</small></button>
+      <button type="button" class="preset" data-preset='{"mode":"single","layout":"blur","clips_count":5,"clip_length":20,"transition":"fade","zoom":1.0,"speed":1.0,"saturation":1.15,"contrast":1.05,"hook":"{title}","fade":true}'>Classic highlights<small>One 20s reel per moment, blurred fill</small></button>
+      <button type="button" class="preset" data-preset='{"mode":"montage","layout":"crop","clips_count":6,"clip_length":4,"transition":"slideleft","transition_duration":0.3,"zoom":1.0,"speed":1.0,"saturation":1.25,"contrast":1.1,"hook":"{title}","text_position":"top","fade":true}'>Punchy montage<small>6 fast 4s cuts, full-frame, opens on the best moment</small></button>
+      <button type="button" class="preset" data-preset='{"mode":"montage","layout":"blur","clips_count":5,"clip_length":6,"transition":"fadeblack","transition_duration":0.6,"zoom":1.15,"speed":1.0,"saturation":1.05,"contrast":1.12,"hook":"{title}","fade":true}'>Cinematic montage<small>Slower cuts, dip-to-black transitions</small></button>
+      <button type="button" class="preset" data-preset='{"mode":"single","layout":"crop","clips_count":5,"clip_length":15,"transition":"fade","zoom":1.0,"speed":1.0,"saturation":1.15,"contrast":1.05,"hook":"{title}","text_position":"bottom","fade":true}'>Full-frame clips<small>15s reels cropped to fill, caption at the bottom</small></button>
     </div>
 
     <div class="field-grid">
       {% for f in fields if f.key in basic %}{{ field(f) }}{% endfor %}
     </div>
     <details class="advanced">
-      <summary>Advanced: transitions, color, speed, watermark trim</summary>
+      <summary>Advanced: animation, transitions, color, speed, watermark trim</summary>
       <div class="field-grid">
         {% for f in fields if f.key not in basic %}{{ field(f) }}{% endfor %}
       </div>

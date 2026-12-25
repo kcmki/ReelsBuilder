@@ -18,7 +18,7 @@ from apscheduler.triggers.cron import CronTrigger
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from src.YoutubeExtractorHandler import YoutubeExtractorHandler
+from src.YoutubeExtractorHandler import YoutubeExtractorHandler, score
 from src.ClipBuilder import ClipBuilder, coerce_edit, probe
 from src.InstagramHandler import InstagramHandler
 from src import metrics as M
@@ -29,6 +29,8 @@ LOG_PATH = Path(os.getenv("LOG_PATH", str(ROOT / "reels_manager.log")))
 SETTINGS_PATH = Path(os.getenv("SETTINGS_PATH", str(ROOT / "settings.ini")))
 LOGO_DIR = ROOT / "data" / "logos"
 MAX_PUBLISH_ATTEMPTS = 3
+MIN_SOURCE_SECONDS = 60  # shorter results are mostly Shorts: already vertical, already cut
+HEATMAP_CHECKS = 5  # top candidates probed for "most replayed" data (about 3s each)
 
 logger = logging.getLogger("reels_manager")
 logger.setLevel(logging.INFO)
@@ -109,6 +111,7 @@ def load_settings() -> configparser.ConfigParser:
     cfg = configparser.ConfigParser()
     # repo defaults first, then the persisted copy on top (so new default keys still appear)
     cfg.read([ROOT / "settings.ini", SETTINGS_PATH], encoding="utf-8")
+    cfg.remove_option("search", "limit")  # replaced by "pool"; old persisted copies still carry it
     return cfg
 
 
@@ -285,7 +288,7 @@ class ReelsManager:
 
     # --- pipeline --------------------------------------------------------------------
     def run_account(self, account_id: int):
-        """Scheduled job: publish one queued reel; only when the queue is empty, make new ones."""
+        """Scheduled job: top up the queue if it is down to one source video, then publish one reel."""
         lock = self.run_locks.setdefault(account_id, threading.Lock())
         acc = self.get_account(account_id)
         if not acc or not acc["enabled"]:
@@ -304,20 +307,13 @@ class ReelsManager:
                                tag)
                 outcome = "skipped_auth"
                 return
+            # keep two source videos queued so publish_next can alternate between them
+            made = self.make_reels(acc) if self.queued_sources(account_id) < 2 else True
             if self.queue_size(account_id):
                 outcome = "published" if self.publish_next(acc) else "publish_failed"
                 return
-            queries = acc["queries_list"]
-            start = (acc["query_index"] or 0) % max(len(queries), 1)
-            for i in range(len(queries)):
-                query = queries[(start + i) % len(queries)]
-                # next run starts at the query after this one, so searches alternate
-                self.x("UPDATE accounts SET query_index=? WHERE id=?", ((start + i + 1) % len(queries), account_id))
-                video = self.find_new_video(query)
-                if video and self.process_video(acc, video["video_id"], title=video["title"]):
-                    outcome = "published" if self.publish_next(self.get_account(account_id)) else "publish_failed"
-                    return
-            logger.info("%s nothing new to publish", tag)
+            if not made:
+                logger.info("%s nothing new to publish", tag)
             outcome = "idle"
         except Exception as e:
             logger.exception("%s run failed", tag)
@@ -332,9 +328,29 @@ class ReelsManager:
         return self.q("SELECT COUNT(*) AS n FROM clips WHERE account_id=? AND published=0 AND deleted_at IS NULL "
                       "AND attempts < ?", (account_id, MAX_PUBLISH_ATTEMPTS), one=True)["n"]
 
+    def queued_sources(self, account_id: int) -> int:
+        return self.q("SELECT COUNT(DISTINCT video_id) AS n FROM clips WHERE account_id=? AND published=0 "
+                      "AND deleted_at IS NULL AND attempts < ?", (account_id, MAX_PUBLISH_ATTEMPTS), one=True)["n"]
+
+    def make_reels(self, acc: dict) -> bool:
+        """Try each search query in turn until one yields a video that renders."""
+        queries = acc["queries_list"]
+        start = (acc["query_index"] or 0) % max(len(queries), 1)
+        for i in range(len(queries)):
+            query = queries[(start + i) % len(queries)]
+            # next run starts at the query after this one, so searches alternate
+            self.x("UPDATE accounts SET query_index=? WHERE id=?", ((start + i + 1) % len(queries), acc["id"]))
+            video = self.find_new_video(query)
+            if video and self.process_video(acc, video["video_id"], title=video["title"]):
+                return True
+        return False
+
     def find_new_video(self, query: str) -> Optional[dict]:
-        limit = self.cfg.getint("search", "limit", fallback=5)
+        """Best unused result: most views per day, preferring videos with "most replayed" data to cut from."""
+        limit = self.cfg.getint("search", "pool", fallback=20)
         max_limit = self.cfg.getint("search", "max_limit", fallback=100)
+        min_views = self.cfg.getint("search", "min_views", fallback=50000)
+        max_seconds = self.cfg.getfloat("search", "max_minutes", fallback=40) * 60
         sort_by = self.cfg.get("search", "sort_by", fallback="relevance")
         while True:
             logger.info("Searching '%s' (limit=%s)", query, limit)
@@ -343,12 +359,26 @@ class ReelsManager:
             except Exception:
                 logger.exception("Search failed for '%s'", query)
                 return None
-            for v in results:
-                if not self.video_exists(v["video_id"]):
-                    return v
+            unused = [v for v in results
+                      if MIN_SOURCE_SECONDS <= v["seconds"] <= max_seconds and not self.video_exists(v["video_id"])]
+            good = [v for v in unused if v["views"] >= min_views]
+            if len(good) >= HEATMAP_CHECKS:  # enough to compare
+                break
             if limit >= max_limit or len(results) < limit:
-                return None
+                good = good or unused  # nothing popular left: the best of the rest beats posting nothing
+                break
             limit = min(limit * 2, max_limit)
+        good.sort(key=score, reverse=True)
+        pick = good[0] if good else None
+        try:
+            pick = next((v for v in good[:HEATMAP_CHECKS] if self.extractor.has_heatmap(v["video_id"])), pick)
+        except Exception as e:
+            # most likely YouTube rate limiting: more requests would only make it worse
+            logger.warning("Could not check for replay data: %s", str(e)[:200])
+        if pick:
+            logger.info("Picked %s (%s views, %.0f/day) from %d candidates for '%s'",
+                        pick["video_id"], pick["views"], score(pick), len(good), query)
+        return pick
 
     def process_video(self, acc: dict, video_id: str, title: str = "", force: bool = False) -> list:
         """Download + render reels into the account's queue. Returns new clip ids.
@@ -432,9 +462,12 @@ class ReelsManager:
         return True
 
     def publish_next(self, acc: dict) -> bool:
-        """Publish the oldest queued reel for this account (one per run, to avoid flooding)."""
+        """Publish one queued reel: oldest first, but from a different video than the last post if possible."""
+        last = self.q("SELECT video_id FROM clips WHERE account_id=? AND published=1 ORDER BY published_at DESC LIMIT 1",
+                      (acc["id"],), one=True)
         for clip in self.q("SELECT * FROM clips WHERE account_id=? AND published=0 AND deleted_at IS NULL "
-                           "AND attempts < ? ORDER BY id", (acc["id"], MAX_PUBLISH_ATTEMPTS)):
+                           "AND attempts < ? ORDER BY video_id = ?, id",
+                           (acc["id"], MAX_PUBLISH_ATTEMPTS, last["video_id"] if last else "")):
             if self.publish_clip(acc, clip):
                 return True
             if abspath(clip["reel_path"]).exists():
