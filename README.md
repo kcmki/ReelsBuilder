@@ -6,7 +6,7 @@ Finds YouTube videos, cuts their most-replayed moments into vertical reels, and 
 
 Each **account** (Accounts page) has its own Instagram token, cron schedule, YouTube search queries, caption and edit style. On every scheduled run an account:
 
-1. tops up its queue when fewer than two source videos are left in it: compares search results no account has used yet, takes the one with the most views per day (preferring videos with "most replayed" data), downloads it and renders reels with its edit style,
+1. tops up its queue when fewer than two source videos are left in it: compares search results no account has used yet, takes the one with the most views per day (preferring videos with "most replayed" data, skipping news channels), downloads it and renders reels with its edit style,
 2. publishes one queued reel, alternating between source videos.
 
 One reel per run, so the cron sets the posting rate (`0 9,13,19 * * *` = 3 per day).

@@ -10,21 +10,27 @@ for k in ("LONG_TIME_ACCESS_TOKEN", "USER_TOKEN"):
 import run_manager as r  # noqa: E402
 
 
-def vid(i, views, age=100, seconds=600):
-    return {"video_id": i, "title": i, "views": views, "seconds": seconds, "age_days": age}
+def vid(i, views, age=100, seconds=600, channel="c"):
+    return {"video_id": i, "title": i, "views": views, "seconds": seconds, "age_days": age,
+            "channel": channel}
 
 
 rm = r.ReelsManager(configparser.ConfigParser())
-found, heat = [], set()
+found, heat, news = [], set(), set()
 rm.extractor.search_videos = lambda q, limit, sort_by: found[:limit]
-rm.extractor.has_heatmap = lambda v: v in heat
+rm.extractor.check_video = lambda v: {"heatmap": v in heat, "news": v in news}
 
 found[:] = [vid("dull", 900), vid("hit", 9_000_000), vid("good", 1_000_000), vid("short", 10**9, seconds=20),
-            vid("long", 10**9, seconds=99999), vid("live", 10**9, seconds=0)]
+            vid("long", 10**9, seconds=99999), vid("live", 10**9, seconds=0), vid("wsj", 10**9, channel="The Wall Street Journal")]
 assert rm.find_new_video("q")["video_id"] == "hit"
 heat.add("good")
 assert rm.find_new_video("q")["video_id"] == "good"  # replay data beats raw popularity
-rm.extractor.has_heatmap = lambda v: 1 / 0
+news.add("good")
+assert rm.find_new_video("q")["video_id"] == "hit"  # labelled as news by YouTube: skipped despite replay data
+news.update(("hit", "dull"))
+assert rm.find_new_video("q") is None  # only news left: post nothing from it
+news.clear()
+rm.extractor.check_video = lambda v: 1 / 0
 assert rm.find_new_video("q")["video_id"] == "hit"  # check blocked: still picks the best
 rm.x("INSERT INTO videos (video_id) VALUES ('hit'), ('good')")
 assert rm.find_new_video("q")["video_id"] == "dull"  # popular ones used up: fall back, don't go idle

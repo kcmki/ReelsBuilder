@@ -18,7 +18,7 @@ from apscheduler.triggers.cron import CronTrigger
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from src.YoutubeExtractorHandler import YoutubeExtractorHandler, score
+from src.YoutubeExtractorHandler import YoutubeExtractorHandler, is_news, score
 from src.ClipBuilder import ClipBuilder, coerce_edit, probe
 from src.InstagramHandler import InstagramHandler
 from src import metrics as M
@@ -355,7 +355,7 @@ class ReelsManager:
         return False
 
     def find_new_video(self, query: str) -> Optional[dict]:
-        """Best unused result: most views per day, preferring videos with "most replayed" data to cut from."""
+        """Best unused result, news channels skipped: most views per day, preferring videos with "most replayed" data to cut from."""
         limit = self.cfg.getint("search", "pool", fallback=20)
         max_limit = self.cfg.getint("search", "max_limit", fallback=100)
         min_views = self.cfg.getint("search", "min_views", fallback=50000)
@@ -369,7 +369,8 @@ class ReelsManager:
                 logger.exception("Search failed for '%s'", query)
                 return None
             unused = [v for v in results
-                      if MIN_SOURCE_SECONDS <= v["seconds"] <= max_seconds and not self.video_exists(v["video_id"])]
+                      if MIN_SOURCE_SECONDS <= v["seconds"] <= max_seconds and not is_news(v["channel"])
+                      and not self.video_exists(v["video_id"])]
             good = [v for v in unused if v["views"] >= min_views]
             if len(good) >= HEATMAP_CHECKS:  # enough to compare
                 break
@@ -378,12 +379,19 @@ class ReelsManager:
                 break
             limit = min(limit * 2, max_limit)
         good.sort(key=score, reverse=True)
-        pick = good[0] if good else None
+        pick, news = None, []
         try:
-            pick = next((v for v in good[:HEATMAP_CHECKS] if self.extractor.has_heatmap(v["video_id"])), pick)
+            for v in good[:HEATMAP_CHECKS]:
+                found = self.extractor.check_video(v["video_id"])
+                if found["news"]:
+                    news.append(v)
+                elif found["heatmap"]:
+                    pick = v
+                    break
         except Exception as e:
             # most likely YouTube rate limiting: more requests would only make it worse
             logger.warning("Could not check for replay data: %s", str(e)[:200])
+        pick = pick or next((v for v in good if v not in news), None)
         if pick:
             logger.info("Picked %s (%s views, %.0f/day) from %d candidates for '%s'",
                         pick["video_id"], pick["views"], score(pick), len(good), query)
