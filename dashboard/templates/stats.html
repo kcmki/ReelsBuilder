@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% from "_macros.html" import when %}
+{% block title %}Statistics{% endblock %}
+
+{% macro n(x) %}{{ "{:,}".format(x) }}{% endmacro %}
+{% macro link(account=account_id, period=days, by=s.sort) %}/stats?account_id={{ account }}&days={{ period }}&sort={{ by }}{% endmacro %}
+
+{# one measure, one colour: bar height = value; faded = too few reels to trust #}
+{% macro bars(items, value, unit) %}
+{% set top = (items | map(attribute=value) | max) or 1 %}
+<div class="chart" role="img" aria-label="Bar chart of {{ unit }}. The same numbers are in the table below it.">
+  <div class="chart-max">{{ n(top) }}</div>
+  <div class="chart-bars">
+    {% for i in items %}
+    <div class="chart-col" data-tip="{{ i.tip }}">
+      <div class="chart-bar {% if not i.solid %}is-thin{% endif %}" style="height:{{ (100 * i[value] / top) | round(1) }}%"></div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="chart-axis">
+    {% set gap = [(items | length / 8) | round(0, 'ceil') | int, 1] | max %}
+    {% for i in items %}<span>{% if loop.index0 % gap == 0 %}{{ i.label }}{% endif %}</span>{% endfor %}
+  </div>
+</div>
+<details class="chart-table"><summary>Show as a table</summary>
+  <div class="table-wrap"><table>
+    <thead><tr><th>When</th><th class="num">{{ unit | capitalize }}</th><th class="num">Reels</th></tr></thead>
+    <tbody>{% for i in items if i.reels %}<tr><td>{{ i.label }}</td><td class="num">{{ n(i[value]) }}</td><td class="num">{{ n(i.reels) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</details>
+{% endmacro %}
+
+{% block content %}
+<div class="page-header row-between">
+  <div>
+    <div class="page-title">Statistics</div>
+    <div class="page-subtitle">What people actually watched, and which searches it came from
+      {% if s and s.synced_at %}· updated {{ when(s.synced_at) }}{% endif %}</div>
+  </div>
+  <button class="btn btn-ghost btn-sm" hx-post="/stats/sync" hx-target="#stats-feedback">Refresh from Instagram</button>
+</div>
+<div id="stats-feedback" aria-live="polite">
+  {% if s and s.syncing %}<div class="alert alert-warn">Reading numbers from Instagram now. Reload in a minute for the full picture.</div>{% endif %}
+</div>
+
+{% if error %}
+<div class="callout danger" role="alert"><div><strong>Statistics aren't available</strong><span class="muted">{{ error }}</span></div></div>
+{% else %}
+
+<form method="get" action="/stats" class="row" style="margin-bottom:16px">
+  <input type="hidden" name="days" value="{{ days }}"><input type="hidden" name="sort" value="{{ s.sort }}">
+  <select name="account_id" onchange="this.form.submit()" style="width:auto" aria-label="Account">
+    <option value="0">All accounts</option>
+    {% for a in accounts %}<option value="{{ a.id }}" {% if a.id == account_id %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+  </select>
+  {% for d, label in periods %}
+  <a href="{{ link(period=d) }}" class="btn btn-sm {% if d == days %}btn-primary{% else %}btn-ghost{% endif %}" {% if d == days %}aria-current="true"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</form>
+
+{% if not s.total.reels %}
+<div class="card empty">
+  <div>No numbers for this period yet.</div>
+  <div class="form-hint">Reels show up here after they are posted and Instagram has been read, which happens every 6 hours.</div>
+</div>
+{% else %}
+
+{% for a in s.accounts if a.reels >= s.min_reels and a.zero_pct >= 30 %}
+<div class="callout" role="status">
+  <div><strong>{{ a.account }}: {{ a.zero_pct }}% of reels got no views at all</strong>
+    <span class="muted">Instagram showed them to nobody. Check Account Status in the Instagram app, and see which phrases are hit hardest under “No views” below.</span></div>
+</div>
+{% endfor %}
+
+<div class="card-grid stats-tiles">
+  {% for label, value, sub in [
+    ("Views", n(s.total.views), n(s.total.reels) ~ " reels"),
+    ("Typical views", n(s.total.typical), "half of reels got more"),
+    ("Shares", n(s.total.shares), n(s.total.saves) ~ " saves"),
+    ("Likes", n(s.total.likes), n(s.total.comments) ~ " comment" ~ ("" if s.total.comments == 1 else "s")),
+    ("Watch time", s.total.watch ~ " s", "average per view"),
+    ("No views", s.total.zero_pct ~ "%", "of reels")] %}
+  <div class="card"><div class="stat-label">{{ label }}</div><div class="stat-value">{{ value }}</div><div class="stat-sub">{{ sub }}</div></div>
+  {% endfor %}
+</div>
+
+<div class="card stats-block">
+  <h2 class="block-title">Average views per reel</h2>
+  <p class="form-hint">By {{ "week" if s.weekly else "day" }} posted. Empty = nothing posted.</p>
+  {% set items = [] %}
+  {% for t in s.trend %}{% set _ = items.append({"label": t.day[5:], "average": t.average, "reels": t.reels, "solid": true,
+    "tip": ("Week of " if s.weekly else "") ~ t.day ~ ": " ~ (n(t.average) ~ " views per reel, " ~ n(t.reels) ~ " reels" if t.reels else "nothing posted")}) %}{% endfor %}
+  {{ bars(items, "average", "average views") }}
+</div>
+
+<div class="card stats-block">
+  <h2 class="block-title">Search phrases</h2>
+  <p class="form-hint">Ranked by typical views. A phrase needs {{ s.min_reels }} reels from {{ s.min_videos }} videos to be ranked. Reels under {{ s.settle_hours }} hours old are left out.</p>
+  {% set top = (s.phrases | map(attribute="typical") | max) or 1 %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>Phrase</th><th>Typical views</th><th class="num">Average</th><th class="num">Reels</th><th class="num">Shares</th><th class="num">Saves</th><th class="num">Watch</th><th class="num">No views</th></tr></thead>
+    <tbody>
+      {% for p in s.phrases %}
+      <tr>
+        <td>{{ loop.index if p.enough else "–" }}</td>
+        <td class="wrap">{% if p.query %}{{ p.query }}{% else %}<span class="muted">Phrase not recorded</span>{% endif %}
+          {% if not account_id %}<div class="muted">{{ p.account }}</div>{% endif %}
+          {% if not p.enough %}<div><span class="badge badge-gray">Not enough data</span></div>{% endif %}</td>
+        <td><div class="meter"><span class="meter-track"><span class="meter-fill {% if not p.enough %}is-thin{% endif %}" style="width:{{ (100 * p.typical / top) | round(1) }}%"></span></span><b>{{ n(p.typical) }}</b></div></td>
+        <td class="num">{{ n(p.average) }}</td><td class="num">{{ n(p.reels) }}</td><td class="num">{{ n(p.shares) }}</td><td class="num">{{ n(p.saves) }}</td><td class="num">{{ p.watch }} s</td><td class="num">{{ p.zero_pct }}%</td>
+      </tr>
+      {% else %}<tr><td colspan="9" class="empty">Nothing old enough to compare yet</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+<div class="card stats-block">
+  <div class="row-between">
+    <div><h2 class="block-title">Top videos</h2><p class="form-hint">All reels cut from the same YouTube video, added up. Best {{ s.videos | length }} of {{ n(s.video_count) }}.</p></div>
+    <div class="row" role="group" aria-label="Rank by">
+      {% for key, label in s.sorts.items() %}<a href="{{ link(by=key) }}#top-videos" class="btn btn-sm {% if key == s.sort %}btn-primary{% else %}btn-ghost{% endif %}" {% if key == s.sort %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+    </div>
+  </div>
+  <div class="table-wrap" id="top-videos"><table>
+    <thead><tr><th>#</th><th>Video</th><th class="num">Views</th><th class="num">Typical</th><th class="num">Reels</th><th class="num">Shares</th><th class="num">Saves</th><th class="num">Watch</th><th class="num">Best reel</th></tr></thead>
+    <tbody>
+      {% for v in s.videos %}
+      <tr>
+        <td>{{ loop.index }}</td>
+        <td class="wrap"><a href="https://www.youtube.com/watch?v={{ v.video_id }}" target="_blank" rel="noopener noreferrer">{{ v.title }}</a>
+          <div class="muted">{% if not account_id %}{{ v.account }} · {% endif %}{{ v.query or "phrase not recorded" }}</div></td>
+        <td class="num"><b>{{ n(v.views) }}</b></td><td class="num">{{ n(v.typical) }}</td><td class="num">{{ n(v.reels) }}</td><td class="num">{{ n(v.shares) }}</td><td class="num">{{ n(v.saves) }}</td><td class="num">{{ v.watch }} s</td>
+        <td class="num">{% if v.link %}<a href="{{ v.link }}" target="_blank" rel="noopener noreferrer">{{ n(v.best) }} views ↗</a>{% else %}{{ n(v.best) }} views{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+{% if s.hours %}
+<div class="stats-pair">
+  <div class="card stats-block">
+    <h2 class="block-title">Posting hour</h2>
+    <p class="form-hint">Average views per reel by hour posted (UTC, same as the schedule). Faded = too few reels to trust.</p>
+    {% set items = [] %}
+    {% for h in s.hours %}{% set _ = items.append({"label": "%02d" | format(h.hour), "average": h.average, "reels": h.reels, "solid": h.enough,
+      "tip": "%02d:00" | format(h.hour) ~ " UTC: " ~ (n(h.average) ~ " views per reel, " ~ n(h.reels) ~ " reels" if h.reels else "nothing posted")}) %}{% endfor %}
+    {{ bars(items, "average", "average views") }}
+  </div>
+  <div class="card stats-block">
+    <h2 class="block-title">Reel length</h2>
+    <p class="form-hint">Your current clip length only shows here once reels made with it are {{ s.settle_hours }} hours old.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Length</th><th class="num">Typical views</th><th class="num">Average</th><th class="num">Watch</th><th class="num">Reels</th></tr></thead>
+      <tbody>{% for l in s.lengths %}<tr><td>{{ l.label }}{% if not l.enough %} <span class="badge badge-gray">Not enough data</span>{% endif %}</td><td class="num"><b>{{ n(l.typical) }}</b></td><td class="num">{{ n(l.average) }}</td><td class="num">{{ l.watch }} s</td><td class="num">{{ n(l.reels) }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

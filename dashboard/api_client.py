@@ -69,6 +69,14 @@ def get_interactions(page: int = 1, per_page: int = 20) -> dict:
     return _get("/db/interactions", page=page, per_page=per_page)
 
 
+def get_stats(account_id: int = 0, days: int = 30, sort: str = "views") -> dict:
+    return _get("/stats", account_id=account_id, days=days, sort=sort)
+
+
+def sync_stats() -> dict:
+    return _post("/stats/sync")
+
+
 def instagram_sync() -> dict:
     return _post("/instagram/sync")
 

@@ -35,7 +35,7 @@ acc_id = rm.save_account(None, {"name": "t", "ig_business_id": "1", "access_toke
 posted, sources = [], iter("ABC")
 
 
-def fake_process(acc, video_id, title="", force=False):
+def fake_process(acc, video_id, title="", force=False, query=None):
     for _ in range(3):
         rm.x("INSERT INTO clips (video_id, account_id, reel_path, published) VALUES (?,?,'x',0)", (video_id, acc["id"]))
     return [1]

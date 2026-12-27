@@ -96,7 +96,7 @@
         {% endfor %}
       </div>
       <input type="text" id="cron" name="cron" value="{{ a.cron or '0 * * * *' }}" class="mono">
-      <div class="form-hint">Cron (minute hour day month weekday), UTC. Each run posts one reel.</div>
+      <div class="form-hint">Cron (minute hour day month weekday), in UTC (times elsewhere are shown in your local time). Each run posts one reel.</div>
     </div>
     <div class="form-group">
       <label class="form-label row" style="gap:8px">

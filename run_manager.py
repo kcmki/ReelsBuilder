@@ -22,6 +22,7 @@ from src.YoutubeExtractorHandler import YoutubeExtractorHandler, score
 from src.ClipBuilder import ClipBuilder, coerce_edit, probe
 from src.InstagramHandler import InstagramHandler
 from src import metrics as M
+from src import stats
 
 DB_PATH = Path(os.getenv("DB_PATH", str(ROOT / "reels_manager.db")))
 LOG_PATH = Path(os.getenv("LOG_PATH", str(ROOT / "reels_manager.log")))
@@ -94,6 +95,12 @@ def init_db(conn: sqlite3.Connection):
         ("clips", "published INTEGER DEFAULT 0"), ("clips", "published_at TEXT"),
         ("clips", "account_id INTEGER"), ("clips", "title TEXT"), ("clips", "attempts INTEGER DEFAULT 0"),
         ("clips", "error TEXT"), ("clips", "ig_media_id TEXT"),
+        # Instagram numbers, refreshed by src/stats.py
+        ("clips", "views INTEGER"), ("clips", "reach INTEGER"), ("clips", "likes INTEGER"),
+        ("clips", "comments INTEGER"), ("clips", "shares INTEGER"), ("clips", "saves INTEGER"),
+        ("clips", "watch_ms INTEGER"), ("clips", "permalink TEXT"), ("clips", "stats_at TEXT"),
+        ("videos", "query TEXT"),  # the search phrase that found it
+        ("accounts", "stats_loaded INTEGER DEFAULT 0"),  # 1 once the whole post history has been read
         ("videos", "account_id INTEGER"), ("interactions", "account_id INTEGER"),
         # account health, shown in the dashboard and exported as metrics
         ("accounts", "auth_failed INTEGER DEFAULT 0"), ("accounts", "last_error TEXT"),
@@ -104,6 +111,7 @@ def init_db(conn: sqlite3.Connection):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
         except sqlite3.OperationalError:
             pass  # already exists
+    conn.execute("CREATE INDEX IF NOT EXISTS clips_media ON clips (ig_media_id)")
     conn.commit()
 
 
@@ -143,6 +151,7 @@ class ReelsManager:
         self.db_lock = threading.RLock()
         # ponytail: one global render lock — download+ffmpeg is CPU/disk bound on one box anyway
         self.render_lock = threading.Lock()
+        self.stats_lock = threading.Lock()  # one statistics refresh at a time
         self.run_locks: dict = {}  # account_id -> Lock, so "Run now" can't overlap a scheduled run
         init_db(self.conn)
         self.extractor = YoutubeExtractorHandler()
@@ -341,7 +350,7 @@ class ReelsManager:
             # next run starts at the query after this one, so searches alternate
             self.x("UPDATE accounts SET query_index=? WHERE id=?", ((start + i + 1) % len(queries), acc["id"]))
             video = self.find_new_video(query)
-            if video and self.process_video(acc, video["video_id"], title=video["title"]):
+            if video and self.process_video(acc, video["video_id"], title=video["title"], query=query):
                 return True
         return False
 
@@ -380,7 +389,8 @@ class ReelsManager:
                         pick["video_id"], pick["views"], score(pick), len(good), query)
         return pick
 
-    def process_video(self, acc: dict, video_id: str, title: str = "", force: bool = False) -> list:
+    def process_video(self, acc: dict, video_id: str, title: str = "", force: bool = False,
+                      query: Optional[str] = None) -> list:
         """Download + render reels into the account's queue. Returns new clip ids.
 
         The video row is claimed *before* downloading so two accounts never grab the same video,
@@ -388,8 +398,8 @@ class ReelsManager:
         """
         url = f"https://www.youtube.com/watch?v={video_id}"
         claimed = self.x("INSERT OR IGNORE INTO videos (video_id, title, url, downloaded_at, account_id, "
-                         "last_updated) VALUES (?,?,?,?,?,?)",
-                         (video_id, title, url, now(), acc["id"], now())).rowcount
+                         "last_updated, query) VALUES (?,?,?,?,?,?,?)",
+                         (video_id, title, url, now(), acc["id"], now(), query)).rowcount
         if not claimed and not force:
             return []
         tag = f"[{acc['name']}]"
@@ -567,6 +577,9 @@ def main():
                           name="Respond Interactions", max_instances=1, coalesce=True)
     scheduler.add_job(rm.cleanup_storage, CronTrigger.from_crontab(
         cfg.get("cleanup", "cleanup_cron", fallback="0 0 * * *")), id="cleanup_job", name="Cleanup Storage")
+    # also runs once at startup, so a fresh install has numbers without waiting
+    scheduler.add_job(stats.sync, CronTrigger.from_crontab("20 */6 * * *"), args=[rm], id="stats_job",
+                      name="Refresh Statistics", max_instances=1, coalesce=True, next_run_time=datetime.now())
     scheduler.start()
 
     from src.api import create_app, set_manager

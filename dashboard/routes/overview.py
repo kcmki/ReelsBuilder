@@ -28,24 +28,28 @@ def _fetch_overview():
         total_interactions = api.get_interactions(per_page=1).get("total", "—")
     except Exception:
         total_interactions = "—"
-    return status, total_videos, total_clips, total_interactions
+    try:
+        views = api.get_stats(days=30)["total"]
+    except Exception:
+        views = None
+    return status, total_videos, total_clips, total_interactions, views
 
 
 @router.get("/", response_class=HTMLResponse)
 def overview_page(request: Request, user: str = Depends(require_auth)):
-    status, tv, tc, ti = _fetch_overview()
+    status, tv, tc, ti, views = _fetch_overview()
     return templates.TemplateResponse(request, "overview.html", {
         "active": "overview", "user": user,
         "status": status, "total_videos": tv, "total_clips": tc,
-        "total_interactions": ti,
+        "total_interactions": ti, "views": views,
     })
 
 
 @router.get("/overview/refresh", response_class=HTMLResponse)
 def overview_refresh(request: Request, user: str = Depends(require_auth)):
-    status, tv, tc, ti = _fetch_overview()
+    status, tv, tc, ti, views = _fetch_overview()
     return templates.TemplateResponse(request, "overview_partial.html", {
         "active": "overview", "user": user,
         "status": status, "total_videos": tv, "total_clips": tc,
-        "total_interactions": ti,
+        "total_interactions": ti, "views": views,
     })

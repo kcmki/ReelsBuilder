@@ -313,3 +313,35 @@ input[type="file"]::file-selector-button {
   padding: 7px 12px; margin-right: 10px; cursor: pointer; font-family: var(--sans);
 }
 input[type="file"]::file-selector-button:hover { border-color: var(--accent); }
+
+/* ── Statistics ──────────────────────────── */
+.stats-block { margin-bottom: 16px; }
+.stats-tiles { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.block-title { font-size: 15px; font-weight: 600; }
+.stats-block .form-hint { font-size: 12px; margin: 2px 0 14px; }
+.stats-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+.stats-pair .stats-block { min-width: 0; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.wrap { font-family: var(--sans); font-size: 13px; min-width: 220px; overflow-wrap: anywhere; }
+td.wrap .muted { font-size: 12px; }
+.meter { display: flex; align-items: center; gap: 10px; min-width: 150px; }
+.meter-track { flex: 1; height: 8px; }
+.meter-fill { display: block; height: 100%; min-width: 2px; background: var(--accent); border-radius: 0 4px 4px 0; }
+.meter b { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.chart-max { font-size: 11px; color: var(--fg-muted); font-family: var(--mono); border-bottom: 1px dashed var(--border); }
+.chart-bars { display: flex; gap: 2px; height: 160px; border-bottom: 1px solid var(--border); }
+.chart-col { flex: 1; min-width: 0; display: flex; align-items: flex-end; justify-content: center; position: relative; }
+.chart-col:hover { background: rgba(148,163,184,0.1); }
+.chart-bar { width: 100%; max-width: 24px; background: var(--accent); border-radius: 4px 4px 0 0; }
+.is-thin { opacity: .35; }
+.chart-col:hover::after {
+  content: attr(data-tip); position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 5;
+  background: var(--secondary); border: 1px solid var(--border); border-radius: var(--radius); color: var(--fg);
+  padding: 5px 9px; font-size: 12px; white-space: nowrap; pointer-events: none;
+}
+.chart-col:nth-child(-n+5):hover::after { left: 0; transform: none; }
+.chart-col:nth-last-child(-n+5):hover::after { left: auto; right: 0; transform: none; }
+.chart-axis { display: flex; gap: 2px; margin-top: 6px; }
+.chart-axis span { flex: 1; min-width: 0; display: flex; justify-content: center; white-space: nowrap; font-size: 11px; color: var(--fg-muted); font-family: var(--mono); }
+.chart-table { margin-top: 10px; font-size: 12px; color: var(--fg-muted); }
+.chart-table summary { cursor: pointer; }

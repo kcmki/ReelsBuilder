@@ -15,6 +15,11 @@
 
   <div class="card-grid">
     <div class="card">
+      <div class="stat-label">Views, last 30 days</div>
+      <div class="stat-value">{{ "{:,}".format(views.views) if views else '—' }}</div>
+      <div class="stat-sub">{% if views and views.reels %}{{ views.typical }} on a typical reel · {% endif %}<a href="/stats">Statistics</a></div>
+    </div>
+    <div class="card">
       <div class="stat-label">Published (all time)</div>
       <div class="stat-value">{{ total_clips }}</div>
     </div>

@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse, StreamingResponse, FileResponse, Res
 from prometheus_client import REGISTRY, CONTENT_TYPE_LATEST, generate_latest
 from prometheus_client.core import GaugeMetricFamily
 
+from src import stats
 from src.ClipBuilder import EDIT_FIELDS
 
 _manager = None
@@ -268,8 +269,18 @@ def create_app() -> FastAPI:
         vid = m.extractor.video_id(body.get("url", ""))
         if not vid:
             raise HTTPException(400, "Not a YouTube video URL")
-        _bg(lambda: m.process_video(acc, vid, force=True))
+        _bg(lambda: m.process_video(acc, vid, force=True, query="Added from a URL"))
         return {"status": "processing", "video_id": vid}
+
+    # --- statistics ------------------------------------------------------------------
+    @app.get("/stats")
+    def get_stats(account_id: int = 0, days: int = 30, sort: str = "views"):
+        return stats.report(_m(), account_id, days, sort)
+
+    @app.post("/stats/sync")
+    def sync_stats():
+        _bg(stats.sync, _m())
+        return {"status": "refreshing"}
 
     # --- data ------------------------------------------------------------------------
     @app.get("/db/videos")

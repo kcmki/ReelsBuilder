@@ -261,6 +261,18 @@ class InstagramHandler:
             print("❌ Failed to list media containers:", e.response.text)
             return []
 
+    def iter_media_stats(self, page_size: int = 100):
+        """Yield pages of posted media, newest first, each item with its insights."""
+        params = {"fields": "id,permalink,timestamp,like_count,comments_count,"
+                            "insights.metric(views,reach,shares,saved,ig_reels_avg_watch_time)", "limit": page_size}
+        while True:
+            r = self._get(f"{self.ig_business_id}/media", dict(params))
+            yield r.get("data", [])
+            paging = r.get("paging", {})
+            if not paging.get("next"):
+                return
+            params["after"] = paging["cursors"]["after"]
+
     def list_published_media(self, limit: int = 25) -> List[Dict]:
         """
         Lists only published media.

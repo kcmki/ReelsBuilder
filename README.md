@@ -24,6 +24,7 @@ Highlights come from YouTube's "most replayed" heatmap (via yt-dlp), ignoring th
 
 - **Accounts**: add/edit/pause accounts, upload a logo, test the connection, run now, **render from a specific YouTube URL**
 - **Reels**: preview queued reels in the browser, publish one immediately, or drop it
+- **Statistics**: views, shares, saves and watch time from Instagram (refreshed every 6 hours), ranking search phrases and source videos
 - **Jobs / Settings / Logs / Executions / Instagram**: scheduler control, global settings, live logs, history
 
 ## Layout
@@ -32,6 +33,7 @@ Highlights come from YouTube's "most replayed" heatmap (via yt-dlp), ignoring th
 - `src/ClipBuilder.py`: ffmpeg editor plus the `EDIT_FIELDS` list that drives the dashboard form
 - `src/InstagramHandler.py`: Graph API (resumable reel upload)
 - `src/YoutubeExtractorHandler.py`: search (scrapetube) and download (yt-dlp)
+- `src/stats.py`: pulls reel numbers from Instagram and builds the Statistics page's rankings
 - `src/api.py`: internal API on :8080 used by the dashboard (Docker network only)
 - `dashboard/`: FastAPI + Jinja + htmx web UI on :8000
 - `settings.ini`: global defaults; the edited copy is persisted at `/app/data/settings.ini`
@@ -46,4 +48,5 @@ Pushing to `main` deploys via ZimaPaaS (`platform.yaml`, compose strategy). On f
 python src/ClipBuilder.py                # window picking + real single/montage renders (needs ffmpeg)
 python src/YoutubeExtractorHandler.py   # search result parsing and scoring
 python test_run_manager.py              # video choice, source mixing (no network)
+python test_stats.py                    # phrase recovery, Instagram sync, ranking (no network)
 ```

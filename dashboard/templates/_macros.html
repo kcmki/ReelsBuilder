@@ -5,7 +5,7 @@
 {%- endmacro %}
 
 {% macro when(ts) -%}
-{{ ts[:16].replace('T', ' ') ~ ' UTC' if ts else '—' }}
+{%- if ts %}<time data-utc="{{ ts }}">{{ ts[:16].replace('T', ' ') }} UTC</time>{% else %}—{% endif -%}
 {%- endmacro %}
 
 {% macro attention(accounts) -%}
