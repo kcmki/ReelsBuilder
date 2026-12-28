@@ -9,6 +9,8 @@ Each **account** (Accounts page) has its own Instagram token, cron schedule, You
 1. tops up its queue when fewer than two source videos are left in it: compares search results no account has used yet, takes the one with the most views per day (preferring videos with "most replayed" data, skipping news channels), downloads it and renders reels with its edit style,
 2. publishes one queued reel, alternating between source videos.
 
+If the app was off at a scheduled time, each account that missed a post sends **one** about five minutes after startup, however many it missed. It is skipped when the next scheduled post is less than an hour away.
+
 One reel per run, so the cron sets the posting rate (`0 9,13,19 * * *` = 3 per day).
 
 ### Edit styles (rendered by ffmpeg)

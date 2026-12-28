@@ -8,7 +8,7 @@ import threading
 import time
 import configparser
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import uvicorn
@@ -31,6 +31,8 @@ SETTINGS_PATH = Path(os.getenv("SETTINGS_PATH", str(ROOT / "settings.ini")))
 LOGO_DIR = ROOT / "data" / "logos"
 MAX_PUBLISH_ATTEMPTS = 3
 MIN_SOURCE_SECONDS = 60  # shorter results are mostly Shorts: already vertical, already cut
+CATCH_UP_DELAY = 300  # seconds after startup: the network is up and a clock left an hour off by Windows is corrected
+CATCH_UP_MARGIN = timedelta(hours=1)  # no catch-up this close to the next scheduled post
 HEATMAP_CHECKS = 5  # top candidates probed for "most replayed" data (about 3s each)
 
 logger = logging.getLogger("reels_manager")
@@ -291,6 +293,26 @@ class ReelsManager:
         self.scheduler.add_job(self.run_account, CronTrigger.from_crontab(acc["cron"]), args=[account_id],
                                id=job_id, name=f"Publish · {acc['name']}", replace_existing=True,
                                max_instances=1, coalesce=True, misfire_grace_time=600)
+
+    def missed_run(self, acc: dict, at: datetime) -> bool:
+        """Did a scheduled run pass while the app was off (and the next one isn't about to start)?"""
+        if not acc["enabled"] or not acc["last_run_at"]:
+            return False
+        trigger = CronTrigger.from_crontab(acc["cron"])
+        due = trigger.get_next_fire_time(None, datetime.fromisoformat(acc["last_run_at"]).replace(tzinfo=timezone.utc))
+        upcoming = trigger.get_next_fire_time(None, at)
+        return bool(due and due <= at and (not upcoming or upcoming - at > CATCH_UP_MARGIN))
+
+    def catch_up(self):
+        """After downtime: one post per account that missed any, however many were missed."""
+        for acc in self.list_accounts():
+            try:
+                self.schedule_account(acc["id"])  # next run may have been worked out from a wrong clock
+                if self.missed_run(self.get_account(acc["id"]), datetime.now(timezone.utc)):
+                    logger.info("[%s] scheduled post missed while the app was off: catching up with one", acc["name"])
+                    self.run_account(acc["id"])
+            except Exception:
+                logger.exception("[%s] catch-up failed", acc["name"])
 
     def ig(self, acc: dict) -> InstagramHandler:
         return InstagramHandler(acc["access_token"], acc["ig_business_id"], acc.get("page_id"))
@@ -589,6 +611,10 @@ def main():
     scheduler.add_job(stats.sync, CronTrigger.from_crontab("20 */6 * * *"), args=[rm], id="stats_job",
                       name="Refresh Statistics", max_instances=1, coalesce=True, next_run_time=datetime.now())
     scheduler.start()
+    # a plain timer, not a scheduler job: it must not depend on the clock being right at boot
+    catch_up = threading.Timer(CATCH_UP_DELAY, rm.catch_up)
+    catch_up.daemon = True
+    catch_up.start()
 
     from src.api import create_app, set_manager
     set_manager(rm)

@@ -60,4 +60,46 @@ for _ in range(10):
 assert len(posted) == 9 and sorted(posted) == list("AAABBBCCC"), posted
 assert posted[0] != posted[1] and posted[1] != posted[2], posted  # alternates while there is a choice
 assert rm.get_account(acc_id)["last_outcome"] == "idle"
+
+# catch-up after downtime (times in the machine's own zone, as the cron is)
+def at(day, hour, minute=0):
+    return r.datetime(2026, 12, day, hour, minute).astimezone()
+
+
+def missed(last, back, **over):
+    acc = {"enabled": 1, "cron": "0 9,13,17,21 * * *",
+           "last_run_at": last and last.astimezone(r.timezone.utc).replace(tzinfo=None).isoformat(), **over}
+    return rm.missed_run(acc, back)
+
+
+assert missed(at(27, 17, 3), at(28, 0, 12))  # 21:00 passed while off
+assert missed(at(23, 17), at(24, 23, 50))  # off for a day
+assert not missed(at(27, 17, 3), at(27, 20, 30))  # restarted between two posts
+assert not missed(at(27, 17, 3), at(28, 8, 15))  # 9:00 is about to post anyway
+assert missed(at(27, 17, 3), at(28, 7, 45))
+assert not missed(at(27, 21, 1), at(28, 0, 12))  # nothing missed
+assert not missed(at(27, 17), at(28, 0, 12), enabled=0) and not missed(None, at(28, 0, 12))  # paused, brand new
+
+ids = [acc_id] + [rm.save_account(None, {"name": n, "ig_business_id": n, "access_token": "x", "queries": "q"})
+                  for n in ("u", "off", "fresh")]
+# posts every 4 hours, next one 2 hours from now, so the result doesn't depend on when the test runs
+hours = ",".join(str(h) for h in sorted((r.datetime.now().hour + 2 + 4 * i) % 24 for i in range(6)))
+rm.x("UPDATE accounts SET cron=?, last_run_at='2026-12-01T00:00:00', enabled=1", (f"59 {hours} * * *",))
+rm.x("UPDATE accounts SET enabled=0 WHERE id=?", (ids[2],))
+rm.x("UPDATE accounts SET last_run_at=NULL WHERE id=?", (ids[3],))
+ran, real_run = [], rm.run_account
+
+
+def counted(account_id):
+    ran.append(account_id)
+    if len(ran) == 1:
+        raise RuntimeError("one account failing must not cost the next its post")
+    real_run(account_id)
+
+
+rm.run_account = counted
+rm.catch_up()
+assert ran == ids[:2], ran  # weeks missed: still one each; paused and new accounts left alone
+rm.catch_up()
+assert ran == ids[:2] + ids[:1], ran  # restarting again posts nothing more for the one that succeeded
 print("run_manager self-check OK", "".join(posted))
