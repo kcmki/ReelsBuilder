@@ -39,8 +39,8 @@ assert rm.find_new_video("q") is None
 
 acc_id = rm.save_account(None, {"name": "t", "ig_business_id": "1", "access_token": "x", "queries": "q"})
 
-# Instagram's random upload refusal is retried within the run; anything else is not
-r.UPLOAD_RETRY_WAIT = 0
+# Instagram's temporary upload refusal is retried within the run; anything else is not
+r.UPLOAD_RETRY_WAITS = (0, 0)
 REFUSED = '400 {"debug_info":{"type":"ProcessingFailedError"}}'
 
 

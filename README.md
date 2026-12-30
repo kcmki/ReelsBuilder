@@ -7,7 +7,7 @@ Finds YouTube videos, cuts their most-replayed moments into vertical reels, and 
 Each **account** (Accounts page) has its own Instagram token, cron schedule, YouTube search queries, caption and edit style. On every scheduled run an account:
 
 1. tops up its queue when fewer than two source videos are left in it: compares search results no account has used yet, takes the one with the most views per day (preferring videos with "most replayed" data, skipping news channels), downloads it and renders reels with its edit style,
-2. publishes one queued reel, alternating between source videos. If Instagram refuses the upload with its random "processing failed" error, it retries twice, two minutes apart.
+2. publishes one queued reel, alternating between source videos. If Instagram refuses the upload with its temporary "processing failed" error, it tries up to four more times over about an hour.
 
 If the app was off at a scheduled time, each account that missed a post sends **one** about five minutes after startup, however many it missed. It is skipped when the next scheduled post is less than an hour away.
 
