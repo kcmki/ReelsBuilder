@@ -38,6 +38,42 @@ found.clear()
 assert rm.find_new_video("q") is None
 
 acc_id = rm.save_account(None, {"name": "t", "ig_business_id": "1", "access_token": "x", "queries": "q"})
+
+# Instagram's random upload refusal is retried within the run; anything else is not
+r.UPLOAD_RETRY_WAIT = 0
+REFUSED = '400 {"debug_info":{"type":"ProcessingFailedError"}}'
+
+
+def publish_with(*results, during_wait=None):
+    """Publish one clip against scripted Instagram results -> (success, calls made, attempts recorded)."""
+    left, calls = list(results), []
+    reel = os.path.join(d, "reel.mp4")
+    open(reel, "w").close()
+    cid = rm.x("INSERT INTO clips (video_id, account_id, reel_path, published) VALUES ('v',?,?,0)",
+               (acc_id, reel)).lastrowid
+
+    class IG:
+        def publish_reel(self, *a, **k):
+            calls.append(1)
+            if during_wait:
+                rm.x(during_wait, (cid,))
+            res = left.pop(0)
+            if res != "ok":
+                raise RuntimeError(res)
+            return "media"
+
+    rm.ig = lambda acc: IG()
+    ok = rm.publish_clip(rm.get_account(acc_id), rm.q("SELECT * FROM clips WHERE id=?", (cid,), one=True))
+    attempts = rm.q("SELECT attempts FROM clips WHERE id=?", (cid,), one=True)["attempts"]
+    rm.x("DELETE FROM clips WHERE id=?", (cid,))
+    return ok, len(calls), attempts
+
+
+assert publish_with(REFUSED, REFUSED, "ok") == (True, 3, 0)
+assert publish_with(REFUSED, REFUSED, REFUSED) == (False, 3, 1)  # still refused: one attempt used, next run retries
+assert publish_with("Container not ready after 5 min", "ok") == (False, 1, 1)  # may have posted: never retried here
+assert publish_with(REFUSED, "ok", during_wait="UPDATE clips SET published=1 WHERE id=?") == (False, 1, 0)  # no double post
+
 posted, sources = [], iter("ABC")
 
 

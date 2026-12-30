@@ -30,6 +30,7 @@ LOG_PATH = Path(os.getenv("LOG_PATH", str(ROOT / "reels_manager.log")))
 SETTINGS_PATH = Path(os.getenv("SETTINGS_PATH", str(ROOT / "settings.ini")))
 LOGO_DIR = ROOT / "data" / "logos"
 MAX_PUBLISH_ATTEMPTS = 3
+UPLOAD_TRIES, UPLOAD_RETRY_WAIT = 3, 120  # Instagram randomly refuses about 3% of uploads; seconds between tries
 MIN_SOURCE_SECONDS = 60  # shorter results are mostly Shorts: already vertical, already cut
 CATCH_UP_DELAY = 300  # seconds after startup: the network is up and a clock left an hour off by Windows is corrected
 CATCH_UP_MARGIN = timedelta(hours=1)  # no catch-up this close to the next scheduled post
@@ -477,7 +478,21 @@ class ReelsManager:
         caption = fill(acc["caption"], title=clip.get("title"), video_id=clip["video_id"])
         try:
             thumb_ms = int((clip.get("duration") or 2) * 1000 / 3)
-            media_id = self.ig(acc).publish_reel(str(path), caption, thumb_offset_ms=thumb_ms)
+            for left in reversed(range(UPLOAD_TRIES)):
+                try:
+                    media_id = self.ig(acc).publish_reel(str(path), caption, thumb_offset_ms=thumb_ms)
+                    break
+                except Exception as e:
+                    # only this error: it is raised by the upload, so nothing can have been posted yet
+                    if not left or "ProcessingFailedError" not in str(e):
+                        raise
+                    logger.warning("%s Instagram refused the upload of clip %s, retrying in %ss", tag, clip["id"],
+                                   UPLOAD_RETRY_WAIT)
+                    time.sleep(UPLOAD_RETRY_WAIT)
+                    if not self.q("SELECT 1 FROM clips WHERE id=? AND published=0 AND deleted_at IS NULL",
+                                  (clip["id"],), one=True):
+                        logger.info("%s clip %s was published or dropped meanwhile", tag, clip["id"])
+                        return False
         except Exception as e:
             msg = str(e)[:500]
             if is_auth_error(e):
